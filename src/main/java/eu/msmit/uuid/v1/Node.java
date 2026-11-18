@@ -1,5 +1,5 @@
 /**
- * Copyright 2015 Marijn Smit (info@msmit.eu)
+ * Copyright 2015 Marijn Smit 
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -34,7 +34,7 @@ import java.util.Enumeration;
  * ID x. Random data is mixed in, so nodes stay unique when the environment is
  * identical, like replicas of the same container image.
  * 
- * @author Marijn Smit (info@msmit.eu)
+ * @author Marijn Smit 
  * @since Mar 24, 2015
  */
 public class Node {

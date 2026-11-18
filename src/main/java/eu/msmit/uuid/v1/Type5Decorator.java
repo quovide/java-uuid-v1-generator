@@ -1,5 +1,5 @@
 /**
- * Copyright 2016 Marijn Smit (info@msmit.eu)
+ * Copyright 2016 Marijn Smit 
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -21,7 +21,7 @@ import java.security.NoSuchAlgorithmException;
 import java.util.UUID;
 
 /**
- * @author Marijn Smit (info@msmit.eu)
+ * @author Marijn Smit 
  * @since Mar 27, 2016
  */
 public class Type5Decorator implements Generator {

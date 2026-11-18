@@ -1,5 +1,5 @@
 /**
- * Copyright 2015 Marijn Smit (info@msmit.eu)
+ * Copyright 2015 Marijn Smit 
  * 
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -23,7 +23,7 @@ import java.util.UUID;
  * Will rotate between a pool of {@link DefaultGenerator} instances. This will
  * improve speed, but also create more random results.
  * 
- * @author Marijn Smit (info@msmit.eu)
+ * @author Marijn Smit 
  * @since Mar 25, 2015
  */
 public class ParallelGenerator implements Generator {

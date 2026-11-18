@@ -1,5 +1,5 @@
 /**
- * Copyright 2015 Marijn Smit (info@msmit.eu)
+ * Copyright 2015 Marijn Smit 
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -50,7 +50,7 @@ import eu.msmit.uuid.v1.Generator;
  * Note that a UUID is an identifier, not a secret: it exposes its creation
  * time. Do not use it as a session token or password reset key.
  *
- * @author Marijn Smit (info@msmit.eu)
+ * @author Marijn Smit 
  * @since Nov 18, 2026
  */
 public class UUIDv7Generator implements Generator {
