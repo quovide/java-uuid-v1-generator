@@ -15,11 +15,10 @@
  */
 package eu.msmit.uuid.v1.test;
 
-import junit.framework.TestCase;
-
 import org.junit.Test;
 
 import eu.msmit.uuid.v1.DefaultGenerator;
+import junit.framework.TestCase;
 
 /**
  * @author Marijn Smit (info@msmit.eu)
