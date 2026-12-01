@@ -9,10 +9,13 @@ UUID id = UUIDv1.next();
 
 The system generator is the `ParallelGenerator`. Another `Generator` class (with a public no-arg constructor) can be selected with the system property `eu.msmit.uuid.v1.generator`.
 
+Both generators hand out their timestamps with the same `TickClock`: a random start in the gap since the previous clock value, counting up. A UUID is never ahead of the system clock: the generator waits for the clock when all ticks up to it are used, which is on average half of the ticks of a millisecond because of the random start.
+
 Requires Java 8 or later.
 
 ## UUID v7
 Version 7 UUIDs (RFC 9562) are ordered by creation time, and do not contain a node.
+The timestamp is the millisecond plus a 12 bit fraction of it (1/4096 ms), which is the dedicated counter of RFC 9562 section 6.2 (method 1). The fraction is handed out like the version 1 generator does, by `TickClock`: a random start in the gap since the previous clock value, counting up. This way no two UUIDs of a generator have the same timestamp, whatever the resolution of the system clock is. When the ticks up to the clock are used, the generator waits for the clock. When the system clock is moved back less than 10 seconds, the generator keeps counting from its last timestamp, so the order is preserved. A larger step back is accepted, and the UUIDs then sort before earlier ones.
 
 ```java
 UUID id = UUIDv7.next();

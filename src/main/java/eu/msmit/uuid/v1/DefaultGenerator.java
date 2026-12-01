@@ -14,16 +14,24 @@
  * limitations under the License.
  */
 package eu.msmit.uuid.v1;
-
 import java.security.SecureRandom;
 import java.util.Random;
 import java.util.UUID;
-import java.util.concurrent.locks.LockSupport;
+
+import eu.msmit.uuid.TickClock;
 
 /**
  * The base {@link UUID} generator implementation.
- * 
- * @author Marijn Smit 
+ *
+ * The timestamps are handed out by a {@link TickClock}, in ticks of 100 ns: a
+ * random tick in the gap since the previous clock value is picked and counted
+ * up for every UUID. A UUID is never ahead of the clock: when the ticks up to
+ * the clock are used, the generator waits for the clock to advance.
+ *
+ * When the clock moves backwards, the new time is accepted and the clock
+ * sequence is incremented.
+ *
+ * @author Marijn Smit
  * @since Mar 24, 2015
  */
 public class DefaultGenerator implements Generator {
@@ -50,26 +58,23 @@ public class DefaultGenerator implements Generator {
 	 */
 	private static final long INTERVALS_PER_MS = 10000L;
 
-	/**
-	 * Maximum size of the gap is ms
-	 */
-	private static final int MAX_GAP_SIZE = 50;
-
-	/**
-	 * Amount of times to yield while waiting for the next timestamp, before
-	 * the thread is parked to save CPU time
-	 */
-	private static final int MAX_SPINS = 100;
-
-	/**
-	 * Time to park the thread while waiting for the next timestamp
-	 */
-	private static final long PARK_NANOS = 50000L;
-
 	private final long node_;
-	private long tsnow_;
-	private long tsoff_;
 	private UUID prevUUID_;
+
+	/**
+	 * Hands out the timestamps. Every step back of the clock is time skew.
+	 */
+	private final TickClock clock_ = new TickClock(INTERVALS_PER_MS, 0, RANDOM) {
+		@Override
+		protected long currentTimeMs() {
+			return DefaultGenerator.this.currentTimeMs();
+		}
+
+		@Override
+		protected long awaitNextTimestamp(long timestamp) {
+			return DefaultGenerator.this.awaitNextTimestamp(timestamp);
+		}
+	};
 
 	public DefaultGenerator() {
 		this(new Node());
@@ -77,12 +82,11 @@ public class DefaultGenerator implements Generator {
 
 	public DefaultGenerator(Node node) {
 		node_ = node.getValue();
-		tsnow_ = currentTimeMs();
 	}
 
 	/*
 	 * (non-Javadoc)
-	 * 
+	 *
 	 * @see eu.msmit.uuid.v1.Generator#next()
 	 */
 	public UUID next() {
@@ -124,7 +128,7 @@ public class DefaultGenerator implements Generator {
 
 	/**
 	 * Create a new UUID with time incremented.
-	 * 
+	 *
 	 * @throws IllegalArgumentException
 	 *             when timestamp is eq or less than timestamp in UUID
 	 */
@@ -160,44 +164,16 @@ public class DefaultGenerator implements Generator {
 	}
 
 	/**
-	 * Waits for next available timestamp (for ever). In case of time skew, the
-	 * time could also be less than the previous one. This is totally valid.
-	 * 
-	 * @return the next timestamp, unequal to the previous.
+	 * Returns the next timestamp, which is greater than the previous one. Only
+	 * when the clock moved backwards (time skew), the time could also be less
+	 * than the previous one. This is totally valid. Waits when the timestamps
+	 * have reached the clock.
+	 *
+	 * @return the next timestamp, in 100 ns ticks since the start of the
+	 *         Gregorian calendar
 	 */
 	protected long nextTimestamp() {
-		long now;
-
-		// We are racing, move to next timestamp.
-		if (tsoff_ < 0) {
-			now = awaitNextTimestamp(tsnow_);
-		} else {
-			now = currentTimeMs();
-		}
-
-		// Visual representation of time and gap
-		// -- prv ----- now --------
-		// ... |---gap---| ..........
-
-		// Create a new gap. The gap size of the system's time resolution.
-		// https://randomascii.wordpress.com/2013/07/08/windows-timer-resolution-megawatts-wasted/
-		if (now > tsnow_) {
-			long gap = Math.min(now - tsnow_, MAX_GAP_SIZE) * INTERVALS_PER_MS;
-			tsoff_ = RANDOM.nextInt((int) gap);
-			tsnow_ = now;
-		}
-
-		// Time moved backwards, that is time skewing
-		else if (now < tsnow_) {
-			tsnow_ = now;
-		}
-
-		// Set time as current time millis plus offset times 100 ns ticks
-		long currentTime = (UUID_EPOCH_TO_UTC_EPOCH_MS + tsnow_)
-				* INTERVALS_PER_MS;
-
-		// Return the uuid time minus the artifical tick decremented
-		return (currentTime - tsoff_--);
+		return clock_.next() + UUID_EPOCH_TO_UTC_EPOCH_MS * INTERVALS_PER_MS;
 	}
 
 	/** Override for testing **/
@@ -206,25 +182,13 @@ public class DefaultGenerator implements Generator {
 	}
 
 	/**
-	 * Waits for next timestamp, when pounding against {@link #INTERVALS_PER_MS}.
-	 * The wait ends when the clock changes, which is one clock resolution at
-	 * most. An interrupt does not end the wait, and the interrupt status of
-	 * the thread is left untouched.
-	 * 
-	 * @return a timestamp neq to timestamp, could be less in case of time skew
+	 * Waits for the clock to change, when the timestamps have reached the
+	 * clock. Override for testing.
+	 *
+	 * @return a clock value neq to timestamp, could be less in case of time
+	 *         skew
 	 */
-	private long awaitNextTimestamp(final long timestamp) {
-		long now;
-		int spins = 0;
-
-		while ((now = currentTimeMs()) == timestamp) {
-			if (spins++ < MAX_SPINS) {
-				Thread.yield();
-			} else {
-				LockSupport.parkNanos(PARK_NANOS);
-			}
-		}
-
-		return now;
+	protected long awaitNextTimestamp(final long timestamp) {
+		return TickClock.awaitChange(this::currentTimeMs, timestamp);
 	}
 }

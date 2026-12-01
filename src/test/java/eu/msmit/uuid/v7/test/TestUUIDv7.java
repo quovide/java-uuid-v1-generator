@@ -1,5 +1,5 @@
 /**
- * Copyright 2015 Marijn Smit 
+ * Copyright 2015 Marijn Smit
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -14,8 +14,6 @@
  * limitations under the License.
  */
 package eu.msmit.uuid.v7.test;
-
-import java.security.SecureRandom;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
@@ -29,21 +27,22 @@ import eu.msmit.uuid.v7.UUIDv7;
 import eu.msmit.uuid.v7.UUIDv7Generator;
 
 /**
- * @author Marijn Smit 
+ * @author Marijn Smit
  * @since Nov 18, 2026
  */
 public class TestUUIDv7 extends TestCase {
 
-	/** Generator with a clock controlled by the test */
+	private static final long TICKS_PER_MS = 4096L;
+
+	/**
+	 * Generator with a clock controlled by the test. The clock only advances
+	 * when the generator waits for it.
+	 */
 	private static class FixedClockGenerator extends UUIDv7Generator {
 		long now_;
+		int awaits_;
 
 		FixedClockGenerator(long now) {
-			now_ = now;
-		}
-
-		FixedClockGenerator(long now, SecureRandom random) {
-			super(random);
 			now_ = now;
 		}
 
@@ -53,32 +52,47 @@ public class TestUUIDv7 extends TestCase {
 		}
 
 		@Override
+		protected long awaitNextTimestamp(long timestamp) {
+			awaits_++;
+			now_ = timestamp + 1;
+			return now_;
+		}
+
+		@Override
 		public UUID createUUID(long timestamp, long randA, long randB) {
 			return super.createUUID(timestamp, randA, randB);
 		}
 	}
 
-	/** Random which only returns one bits, to force overflows */
-	private static class OnesRandom extends SecureRandom {
-		private static final long serialVersionUID = 1L;
-
-		@Override
-		public int nextInt() {
-			return -1;
-		}
-
-		@Override
-		public long nextLong() {
-			return -1L;
-		}
+	/** The timestamp in ticks: the milliseconds and the fraction of it */
+	private static long ticks(UUID uuid) {
+		long msb = uuid.getMostSignificantBits();
+		return ((msb >>> 16) << 12) | (msb & 0xFFFL);
 	}
 
-	/** Compare as unsigned 128 bits, like the text and byte order do */
+	/** Compare as unsigned 128 bits, like the order of the bytes does */
 	private static int compare(UUID a, UUID b) {
 		int msb = Long.compareUnsigned(a.getMostSignificantBits(),
 				b.getMostSignificantBits());
 		return msb != 0 ? msb : Long.compareUnsigned(
 				a.getLeastSignificantBits(), b.getLeastSignificantBits());
+	}
+
+	/**
+	 * Fails when next is not greater than prev, as timestamp, as unsigned 128
+	 * bits and as text: the orders in which a database or a sort of the text
+	 * would put them.
+	 */
+	private static void assertAscending(UUID prev, UUID next) {
+		if (ticks(prev) >= ticks(next)) {
+			fail("Timestamp " + prev + " >= " + next);
+		}
+		if (compare(prev, next) >= 0) {
+			fail("Bytes " + prev + " >= " + next);
+		}
+		if (prev.toString().compareTo(next.toString()) >= 0) {
+			fail("Text " + prev + " >= " + next);
+		}
 	}
 
 	@Test
@@ -106,7 +120,9 @@ public class TestUUIDv7 extends TestCase {
 		assertEquals(7, uuid.version());
 		assertEquals(2, uuid.variant());
 		assertTrue(UUIDv7.isV7(uuid));
-		assertTrue(UUIDv7.timestamp(uuid) >= before);
+
+		// Never ahead of the clock, and behind by at most the maximum gap
+		assertTrue(UUIDv7.timestamp(uuid) >= before - 50);
 		assertTrue(UUIDv7.timestamp(uuid) <= after);
 	}
 
@@ -124,36 +140,71 @@ public class TestUUIDv7 extends TestCase {
 	}
 
 	@Test
-	public void testMonotonicWithinSameMillisecond() throws Exception {
+	public void testFirstUUIDIsInTheGap() throws Exception {
+		FixedClockGenerator gen = new FixedClockGenerator(1000);
+		long ticks = ticks(gen.next());
+
+		assertTrue(ticks > 999 * TICKS_PER_MS);
+		assertTrue(ticks <= 1000 * TICKS_PER_MS);
+		assertEquals(0, gen.awaits_);
+	}
+
+	@Test
+	public void testStrictlyIncreasingAndNeverAheadOfTheClock()
+			throws Exception {
 		FixedClockGenerator gen = new FixedClockGenerator(1000);
 		UUID prev = gen.next();
 
 		for (int i = 0; i < 100000; i++) {
 			UUID next = gen.next();
-			assertTrue(prev + " < " + next, compare(prev, next) < 0);
-			assertEquals(1000, UUIDv7.timestamp(next));
+
+			assertAscending(prev, next);
+
+			if (ticks(next) > gen.now_ * TICKS_PER_MS) {
+				fail("Ahead of the clock: " + next + ", now=" + gen.now_);
+			}
 			prev = next;
 		}
+
+		// At most the 4096 ticks of a millisecond, on average half of it
+		assertTrue("awaits=" + gen.awaits_, gen.awaits_ >= 20);
 	}
 
 	@Test
-	public void testMonotonicWhenClockMovesBackwards() throws Exception {
+	public void testRandomBitsDiffer() throws Exception {
+		FixedClockGenerator gen = new FixedClockGenerator(1000);
+		Set<Long> random = new HashSet<Long>();
+
+		for (int i = 0; i < 1000; i++) {
+			random.add(gen.next().getLeastSignificantBits());
+		}
+
+		assertEquals(1000, random.size());
+	}
+
+	@Test
+	public void testClockBehindKeepsOrder() throws Exception {
 		FixedClockGenerator gen = new FixedClockGenerator(100000);
 		UUID prev = gen.next();
 
+		// The clock moves back, more UUIDs than there are ticks left
 		gen.now_ = 99000;
-		UUID next = gen.next();
+		for (int i = 0; i < 10000; i++) {
+			UUID next = gen.next();
+			assertAscending(prev, next);
+			prev = next;
+		}
 
-		assertTrue(compare(prev, next) < 0);
-		assertEquals(100000, UUIDv7.timestamp(next));
+		// No waiting for a clock that moves back, the timestamps run ahead
+		assertEquals(0, gen.awaits_);
+		assertTrue(ticks(prev) / TICKS_PER_MS >= 100000);
+		assertTrue(ticks(prev) / TICKS_PER_MS <= 100003);
 
 		// The clock catches up
-		gen.now_ = 100001;
-		prev = next;
-		next = gen.next();
-
-		assertTrue(compare(prev, next) < 0);
-		assertEquals(100001, UUIDv7.timestamp(next));
+		gen.now_ = 100010;
+		UUID next = gen.next();
+		assertAscending(prev, next);
+		assertTrue(ticks(next) <= gen.now_ * TICKS_PER_MS);
 	}
 
 	@Test
@@ -162,20 +213,8 @@ public class TestUUIDv7 extends TestCase {
 		gen.next();
 
 		gen.now_ = 50000;
-		assertEquals(50000, UUIDv7.timestamp(gen.next()));
-	}
-
-	@Test
-	public void testOverflowBorrowsNextMillisecond() throws Exception {
-		FixedClockGenerator gen = new FixedClockGenerator(1000,
-				new OnesRandom());
-
-		UUID first = gen.next();
-		UUID second = gen.next();
-
-		assertEquals(1000, UUIDv7.timestamp(first));
-		assertEquals(1001, UUIDv7.timestamp(second));
-		assertTrue(compare(first, second) < 0);
+		long ms = UUIDv7.timestamp(gen.next());
+		assertTrue(ms >= 49999 && ms <= 50000);
 	}
 
 	@Test
@@ -196,11 +235,25 @@ public class TestUUIDv7 extends TestCase {
 	}
 
 	@Test
+	public void testTimestampOverflow() throws Exception {
+		FixedClockGenerator gen = new FixedClockGenerator(0xFFFFFFFFFFFFL);
+
+		try {
+			for (int i = 0; i < 10000; i++) {
+				gen.next();
+			}
+			fail("Expected an IllegalStateException");
+		} catch (IllegalStateException e) {
+			// expected
+		}
+	}
+
+	@Test
 	public void testConcurrentUnique() throws Exception {
 		final int threads = 8;
 		final int amount = 50000;
-		final Set<UUID> uniqCheck = Collections
-				.synchronizedSet(new HashSet<UUID>());
+		final Set<Long> uniqCheck = Collections
+				.synchronizedSet(new HashSet<Long>());
 
 		Thread[] pool = new Thread[threads];
 		for (int t = 0; t < threads; t++) {
@@ -208,15 +261,12 @@ public class TestUUIDv7 extends TestCase {
 				@Override
 				public void run() {
 					UUID prev = UUIDv7.next();
-					uniqCheck.add(prev);
+					uniqCheck.add(ticks(prev));
 
 					for (int i = 1; i < amount; i++) {
 						UUID next = UUIDv7.next();
-						if (compare(prev, next) >= 0) {
-							throw new IllegalStateException(prev + " >= "
-									+ next);
-						}
-						uniqCheck.add(next);
+						assertAscending(prev, next);
+						uniqCheck.add(ticks(next));
 						prev = next;
 					}
 				}
@@ -228,6 +278,7 @@ public class TestUUIDv7 extends TestCase {
 			thread.join();
 		}
 
+		// No two UUIDs with the same timestamp
 		assertEquals(threads * amount, uniqCheck.size());
 	}
 }

@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 package eu.msmit.uuid.v1.test;
-
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -29,10 +28,93 @@ import eu.msmit.uuid.v1.ParallelGenerator;
 import eu.msmit.uuid.v1.UUIDv1;
 
 /**
- * @author Marijn Smit 
+ * @author Marijn Smit
  * @since Nov 18, 2026
  */
 public class TestUUIDv1 extends TestCase {
+
+	private static final long EPOCH_MS = 0xB1D069B5400L;
+	private static final long INTERVALS_PER_MS = 10000L;
+
+	/**
+	 * Generator with a clock controlled by the test. The clock only advances
+	 * when the generator waits for it.
+	 */
+	private static class FixedClockGenerator extends DefaultGenerator {
+		long now_;
+		int awaits_;
+
+		@Override
+		protected long currentTimeMs() {
+			return now_;
+		}
+
+		@Override
+		protected long awaitNextTimestamp(long timestamp) {
+			awaits_++;
+			now_ = timestamp + 1;
+			return now_;
+		}
+	}
+
+	@Test
+	public void testStrictlyIncreasingAndNeverAheadOfTheClock()
+			throws Exception {
+		FixedClockGenerator gen = new FixedClockGenerator();
+		gen.now_ = 1000000;
+
+		Set<UUID> uniqCheck = new HashSet<UUID>();
+		UUID prev = gen.next();
+		uniqCheck.add(prev);
+
+		for (int i = 0; i < 200000; i++) {
+			UUID next = gen.next();
+
+			// The timestamp of a version 1 UUID is not in the order of the
+			// UUID itself, so it is the timestamp that has to increase
+			if (prev.timestamp() >= next.timestamp()) {
+				fail(prev + " >= " + next);
+			}
+			assertEquals(prev.clockSequence(), next.clockSequence());
+			assertEquals(prev.node(), next.node());
+
+			long clock = (EPOCH_MS + gen.now_) * INTERVALS_PER_MS;
+			if (next.timestamp() > clock) {
+				fail("Ahead of the clock: " + next + ", now=" + gen.now_);
+			}
+
+			uniqCheck.add(next);
+			prev = next;
+		}
+
+		assertEquals(200001, uniqCheck.size());
+
+		// At most the 10000 ticks of a millisecond, on average half of it
+		assertTrue("awaits=" + gen.awaits_, gen.awaits_ >= 15);
+	}
+
+	@Test
+	public void testClockMovesBackwards() throws Exception {
+		FixedClockGenerator gen = new FixedClockGenerator();
+		gen.now_ = 1000000;
+
+		UUID prev = gen.next();
+		for (int i = 0; i < 100; i++) {
+			prev = gen.next();
+		}
+
+		// The new time is accepted, with a new clock sequence
+		gen.now_ -= 50;
+		UUID next = gen.next();
+		assertTrue(next.timestamp() < prev.timestamp());
+		assertEquals((prev.clockSequence() + 1) & 0x3FFF,
+				next.clockSequence());
+
+		// And it goes on from there, strictly increasing again
+		UUID after = gen.next();
+		assertTrue(next.timestamp() < after.timestamp());
+		assertEquals(next.clockSequence(), after.clockSequence());
+	}
 
 	@Test
 	public void testDefaultGenerator() throws Exception {
